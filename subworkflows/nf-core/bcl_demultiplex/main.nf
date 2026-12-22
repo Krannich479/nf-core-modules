@@ -16,6 +16,7 @@ workflow BCL_DEMULTIPLEX {
 
     main:
     ch_fastq_with_meta = channel.empty()
+    ch_fastq_idx = channel.empty()
     ch_reports = channel.empty()
     ch_stats = channel.empty()
     ch_interop = channel.empty()
@@ -34,13 +35,20 @@ workflow BCL_DEMULTIPLEX {
         ch_undetermined = ch_undetermined.mix(BCLCONVERT.out.undetermined)
         ch_sav_files = ch_sav_files.mix(BCLCONVERT.out.reports)
         ch_autodetect_samplesheet = ch_autodetect_samplesheet.mix(BCLCONVERT.out.autodetect_samplesheet)
+        ch_bclconvert_samples = generateReadgroupBCLCONVERT(
+            BCLCONVERT.out.reports.map { meta, reports ->
+                return [meta, file(reports).resolve("fastq_list.csv")]
+            },
+            BCLCONVERT.out.fastq,
+            BCLCONVERT.out.fastq_idx,
+        )
         ch_fastq_with_meta = ch_fastq_with_meta.mix(
-            generateReadgroupBCLCONVERT(
-                BCLCONVERT.out.reports.map { meta, reports ->
-                    return [meta, file(reports).resolve("fastq_list.csv")]
-                },
-                BCLCONVERT.out.fastq,
-            )
+            ch_bclconvert_samples.map { meta, fastq, _fastq_idx -> [meta, fastq] }
+        )
+        ch_fastq_idx = ch_fastq_idx.mix(
+            ch_bclconvert_samples
+                .filter { _meta, _fastq, fastq_idx -> fastq_idx }
+                .map { meta, _fastq, fastq_idx -> [meta, fastq_idx] }
         )
     }
 
@@ -92,6 +100,7 @@ workflow BCL_DEMULTIPLEX {
     emit:
     fastq           = ch_fastq.fastq
     empty_fastq     = ch_fastq.empty
+    fastq_idx       = ch_fastq_idx
     reports         = ch_reports
     stats           = ch_stats
     interop         = ch_interop
@@ -103,17 +112,20 @@ workflow BCL_DEMULTIPLEX {
     autodetect_samplesheet = ch_autodetect_samplesheet
 }
 
-def generateReadgroupBCLCONVERT(ch_fastq_list_csv, ch_fastq) {
+def generateReadgroupBCLCONVERT(ch_fastq_list_csv, ch_fastq, ch_fastq_idx) {
     return ch_fastq_list_csv
         .join(ch_fastq, by: [0])
-        .map { meta, csv_file, fastq_list ->
-            return createReadgroupBCLCONVERT(meta, csv_file, fastq_list)
+        .join(ch_fastq_idx, by: [0], remainder: true)
+        .filter { row -> row[1] != null }
+        .map { meta, csv_file, fastq_list, fastq_idx_list ->
+            return createReadgroupBCLCONVERT(meta, csv_file, fastq_list, fastq_idx_list ?: [])
         }
         .flatMap()
 }
 
-def createReadgroupBCLCONVERT(meta, csv_file, fastq_list) {
+def createReadgroupBCLCONVERT(meta, csv_file, fastq_list, fastq_idx_list) {
     def fastq_files = fastq_list instanceof List ? fastq_list : [fastq_list]
+    def fastq_idx_files = fastq_idx_list instanceof List ? fastq_idx_list : [fastq_idx_list]
     def emitted_fastq = [] as Set
     def meta_fastq = []
     csv_file
@@ -137,9 +149,15 @@ def createReadgroupBCLCONVERT(meta, csv_file, fastq_list) {
                 rg.PL = "ILLUMINA"
 
                 // set fastq metadata
-                def new_meta = meta + [id: fastq1.getSimpleName().toString() - ~/_R[0-9]_001.*$/, readgroup: rg, single_end: !fastq2]
+                def sample_id = fastq1.getSimpleName().toString() - ~/_R[0-9]_001.*$/
+                def new_meta = meta + [id: sample_id, readgroup: rg, single_end: !fastq2]
 
-                meta_fastq << [new_meta, fastq2 ? [fastq1, fastq2] : [fastq1]]
+                // index reads are not listed in fastq_list.csv; they share the sample's name up to _I?_001
+                def fastq_idx = fastq_idx_files
+                    .findAll { fq -> file(fq).getSimpleName().toString() - ~/_I[0-9]_001.*$/ == sample_id }
+                    .sort { fq -> file(fq).name }
+
+                meta_fastq << [new_meta, fastq2 ? [fastq1, fastq2] : [fastq1], fastq_idx]
             }
         }
     return meta_fastq

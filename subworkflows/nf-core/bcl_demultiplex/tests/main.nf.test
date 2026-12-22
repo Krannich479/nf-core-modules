@@ -55,6 +55,36 @@ nextflow_workflow {
         }
     }
 
+    test("bclconvert - index reads") {
+        def run_dir
+        setup {
+            run_dir = extract('https://raw.githubusercontent.com/nf-core/test-datasets/modules/data/genomics/sarscov2/illumina/bcl/200624_A00834_0183_BHMTFYDRXX.tar.gz', path: '200624_A00834_0183_BHMTFYDRXX')
+        }
+
+        when {
+            workflow {
+                """
+                input[0] = channel.of(
+                        file("https://raw.githubusercontent.com/nf-core/test-datasets/modules/data/genomics/sarscov2/illumina/bcl/SampleSheet.csv").text
+                            .replace('[Settings]\\r\\n', '[Settings]\\r\\nCreateFastqForIndexReads,1\\r\\n')
+                    )
+                    .collectFile(name: 'SampleSheet.csv')
+                    .map { samplesheet -> [[id:'HMTFYDRXX', lane:1], samplesheet, file('${run_dir}')] }
+                input[1] = "bclconvert"
+                """
+            }
+        }
+
+        then {
+            assertAll(
+                { assert workflow.success },
+                { assert workflow.out.fastq_idx.size() > 0 },
+                { assert workflow.out.fastq_idx.every { meta, _fastq_idx -> meta in (workflow.out.fastq + workflow.out.empty_fastq).collect { fastq_meta, _fastq -> fastq_meta } } },
+                { assert snapshot(sanitizeOutput(workflow.out).subMap(["fastq", "fastq_idx"])).match() },
+            )
+        }
+    }
+
     test("bcl2fastq") {
         def run_dir
         setup {
