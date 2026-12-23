@@ -46,8 +46,9 @@ output:
       type: file
       description: |
         Index read FASTQ files (I1, I2) of each sample, with the same meta map as the
-        sample's entry in `fastq`. Only emitted by bclconvert, and only when it is run
-        with `--create-fastq-for-index-reads`.
+        sample's entry in `fastq`, or in `empty_fastq` if the sample has no reads. Only
+        emitted by bclconvert, and only when index read FASTQ files are requested, e.g.
+        with `CreateFastqForIndexReads,1` in the sample sheet.
 
         Structure: [ val(meta), [ path(fastq) ] ]
       pattern: "*_I?_00?.fastq.gz"
